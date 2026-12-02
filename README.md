@@ -63,6 +63,10 @@ candidate rows. Compare the three output files with
 Small numeric differences are possible across hardware. For GPU inference use
 `--device cuda:0`. Use `--batch-size` to adjust the parallel inference workload.
 
+For a full patient-matched screening run, see the
+[clinical case example](examples/neoantigen_screening/clinical_case/README.md).
+It uses the same command and screening checkpoints as the synthetic example.
+
 ### 4. Prepare your inputs
 
 Run the command separately for each patient, using a matched candidate list and
