@@ -1,0 +1,6 @@
+candidate_id,mutation_id,MT Epitope Seq,HLA Allele
+demo_1,synthetic_1,FLVQGAKLV,HLA-A*02:01
+demo_2,synthetic_1,KFLVQGAKLV,HLA-A*02:01
+demo_3,synthetic_2,QYIPGANVF,HLA-A*24:02
+demo_4,synthetic_3,PEDPKDPPP,HLA-A*02:01
+demo_5,synthetic_4,RYLPGTQTF,HLA-A*24:02

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "architecture": {
+    "vocab_size": 21,
+    "d_model": 64,
+    "e_layers": 3,
+    "d": 64,
+    "n_heads": 9,
+    "sigma": 1.0,
+    "window_threshold": "default",
+    "d_ff": 512,
+    "interact_layers": 1,
+    "hla_max_len": 34,
+    "enc_feat": 84
+  },
+  "presentation": {
+    "file": "pMHC_exp.pt",
+    "original_name": "relu_bayes_bd_0.25_0.001_42.pkl",
+    "sha256": "4a807cfa2d0cc4da015f21ecc034a3e0b60314f300908081d0eecb8d5b4b6b90"
+  },
+  "screening": {
+    "ba_threshold": 0.29,
+    "el_threshold": 0.4,
+    "tcr_threshold": 0.3,
+    "tcr": [
+      {
+        "file": "screening/ptcr3mask5_random_0.75_2_0.001_0.pkl",
+        "seed": 0,
+        "sha256": "ce151d96f0e466775e249edbef0c735c811362de22601e40fc8554093190dbba"
+      },
+      {
+        "file": "screening/ptcr3mask5_random_0.75_2_0.001_42.pkl",
+        "seed": 42,
+        "sha256": "7c8f4eb3bb3095612a6e7c6133ea75e845e1f8775b3d87805eea34d25c9c6055"
+      },
+      {
+        "file": "screening/ptcr3mask5_random_0.75_2_0.001_517.pkl",
+        "seed": 517,
+        "sha256": "d2a76bb22e2a86d51dd2371a02c86abedc7fba05a60a0c8f6861d488395227c2"
+      },
+      {
+        "file": "screening/ptcr3mask5_random_0.75_2_0.001_31101.pkl",
+        "seed": 31101,
+        "sha256": "dfa5047a9e3851a5b7b9549c949b8fe8d479788f51226596a7d57a57da0f39fc"
+      },
+      {
+        "file": "screening/ptcr3mask5_random_0.75_2_0.001_20011226.pkl",
+        "seed": 20011226,
+        "sha256": "565231a5b7c87b94006fc08eadab2a3b7650de330ec561c24bc9028f8f3ef05b"
+      }
+    ]
+  }
+}
