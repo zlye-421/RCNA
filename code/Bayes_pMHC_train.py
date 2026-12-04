@@ -9,6 +9,7 @@ from collections import Counter
 from tqdm import tqdm
 import math
 import os
+from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -165,10 +166,14 @@ class BayesCombinedWeightedLoss(nn.Module):
         return total_loss, loss_focal, loss_rank, kl_div
     
     
-def EL_data_with_loader(type_='train', batch_size=1024, pep_max_len=11, hla_max_len=34, datapath='../data/pMHC/', encodings='d'):
+def EL_data_with_loader(type_='train', batch_size=1024, pep_max_len=11, hla_max_len=34, datapath='../data/pMHC/', encodings='d', optional=False):
 
     print(os.path.abspath(datapath))
-    data = pd.read_csv(os.path.join(datapath, 'el', '{}_data.csv'.format(type_)), index_col=False)
+    path = Path(datapath) / 'el' / '{}_data.csv'.format(type_)
+    if optional and not path.is_file():
+        print(f'Optional evaluation skipped: {path.name} was not supplied.')
+        return (None,) * 5
+    data = pd.read_csv(path, index_col=False)
 
     pep_inputs, hla_inputs, labels, pep_extra, hla_extra = make_pMHC_EL_data(data, pep_max_len, hla_max_len, encodings=encodings)
     loader = Data.DataLoader(pMHC_EL_DataSet(pep_inputs, hla_inputs, labels, pep_extra, hla_extra), batch_size, shuffle=False, num_workers=0)
@@ -366,7 +371,7 @@ def ba2el_eval_step(model, val_loader, fold, epoch, epochs, device, data, criter
         metrics_val = base_cls_performances(y_true_val_list, y_pred_val_list, y_prob_val_list, data, print_=True)
     return ys_val, loss_val_list, metrics_val
 
-def save_predictions(test_type, modelname, test_data, ys_test):
+def save_predictions(test_type, modelname, test_data, ys_test, output_root=None):
     """保存测试集预测结果到CSV"""
         
     y_true, y_pred, y_prob = ys_test
@@ -375,12 +380,15 @@ def save_predictions(test_type, modelname, test_data, ys_test):
         "Peptide": test_data["Peptide"],
         "prob": y_prob                  
     })
-    output_path = f"./results/{modelname}/{test_type}_predictions.csv"
+    directory = (Path(output_root) / Path(modelname).stem if output_root is not None
+                 else Path('./results') / modelname)
+    directory.mkdir(parents=True, exist_ok=True)
+    output_path = directory / f'{test_type}_predictions.csv'
     results_df.to_csv(output_path, index=False, float_format="%.4f")
     print(f"预测结果已保存至 {output_path}")
-    return output_path
+    return str(output_path)
 
-def save_ba_predictions(test_type, modelname, test_data, ys_test):
+def save_ba_predictions(test_type, modelname, test_data, ys_test, output_root=None):
     """保存测试集预测结果到CSV"""
         
     y_true, y_pred = ys_test
@@ -389,14 +397,20 @@ def save_ba_predictions(test_type, modelname, test_data, ys_test):
         "Peptide": test_data["Peptide"],
         "pred": y_pred                  
     })
-    output_path = f"./results/{modelname}/{test_type}_predictions.csv"
+    directory = (Path(output_root) / Path(modelname).stem if output_root is not None
+                 else Path('./results') / modelname)
+    directory.mkdir(parents=True, exist_ok=True)
+    output_path = directory / f'{test_type}_predictions.csv'
     results_df.to_csv(output_path, index=False, float_format="%.4f")
     print(f"预测结果已保存至 {output_path}")
-    return output_path
+    return str(output_path)
 
 def set_seed(seed):
+    random.seed(seed)
+    np.random.seed(seed)
     torch.manual_seed(seed)
-    torch.cuda.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
     
 
 if __name__ == '__main__':
@@ -409,9 +423,9 @@ if __name__ == '__main__':
     parser.add_argument("--device", default="cuda", help="Set the device number.")
     parser.add_argument("--alpha", default=0.75, type=float, help="Parameter of focal loss.")
     parser.add_argument("--gamma", default=2, type=float, help="Parameter of focal loss.")
-    parser.add_argument("--threshold", default=0.5, help="The threshold during evaluation.")
+    parser.add_argument("--threshold", default=0.5, type=float, help="The threshold during evaluation.")
     parser.add_argument("--lr", default=1e-3, type=float, help="Set the learning rate.")
-    parser.add_argument("--output_dir", default="./checkpoints/pMHC/exp", type=str, help="The path to save the model.")
+    parser.add_argument("--output_dir", default="./checkpoints/pMHC", type=str, help="The path to save the model.")
     parser.add_argument("--d_model", default=64 , type=int, help="The dimension of embedding space.")
     parser.add_argument("--e_layers", default=3, type=int, help="The number of encoder layers.")
     parser.add_argument("--dim", default=64, type=int, help="The dimension of sliding attention.")
@@ -425,8 +439,8 @@ if __name__ == '__main__':
     parser.add_argument("--data_dir", default='./data/pMHC/', type=str, help="The root path of data files.")
     parser.add_argument("--encodings", default='bd', type=str, help='extra encodings, d for default, b for blousom, a for atchley')
     parser.add_argument("--weight_decay", default=0.01, type=float, help="weight decay of optimizer")
-    parser.add_argument("--loss_alpha", default=0.5, type=float, help="weight decay of optimizer")
-    parser.add_argument("--seed", default=20011226, type=int, help='seed')
+    parser.add_argument("--loss_alpha", default=0.5, type=float, help="EL task weight; BA task weight is one minus this value.")
+    parser.add_argument("--seed", default=0, type=int, help='Random seed for new training runs.')
 
     args = parser.parse_args()
     
@@ -458,17 +472,21 @@ if __name__ == '__main__':
     
     ext_data, ext_pep_inputs, ext_hla_inputs, ext_labels, ext_loader = EL_data_with_loader(
         type_='external', batch_size=args.batch_size, pep_max_len=args.pep_max_len,
-        hla_max_len=args.hla_max_len, datapath=datapath, encodings=encodings)
+        hla_max_len=args.hla_max_len, datapath=datapath, encodings=encodings, optional=True)
 
     neo_data, neo_pep_inputs, neo_hla_inputs, neo_labels, neo_loader = EL_data_with_loader(
         type_='neoantigen', batch_size=args.batch_size, pep_max_len=args.pep_max_len,
-        hla_max_len=args.hla_max_len, datapath=datapath, encodings=encodings)
+        hla_max_len=args.hla_max_len, datapath=datapath, encodings=encodings, optional=True)
     
     neot_data, neot_pep_inputs, neot_hla_inputs, neot_labels, neot_loader = EL_data_with_loader(
         type_='neotransfer', batch_size=args.batch_size, pep_max_len=args.pep_max_len,
-        hla_max_len=args.hla_max_len, datapath=datapath, encodings=encodings)
+        hla_max_len=args.hla_max_len, datapath=datapath, encodings=encodings, optional=True)
     
     for exp in range(0, args.exp):
+        modelname = f'pMHC_{exp + 1}.pt'
+        path_saver = str(Path(dir_saver) / modelname)
+        if Path(path_saver).exists():
+            raise FileExistsError(f'{path_saver} already exists; choose a new --output_dir.')
         set_seed(args.seed)
         print('=====pMHC Train Exp-{}====='.format(exp))
         print('-----Generate data loader-----')
@@ -502,12 +520,10 @@ if __name__ == '__main__':
                           enc_feat=enc_feat).to(device)
         
         criterion = BayesCombinedWeightedLoss(focal_alpha_class=args.alpha, focal_gamma=args.gamma, device=device, focal_alpha=args.loss_alpha, rank_alpha= 1-args.loss_alpha)
-        optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+        optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
         print('-----Train-----')
-        modelname = "pMHC_bayes_{}_{}_{}_{}.pkl".format(encodings, str(args.alpha), str(args.lr), str(args.seed))
-        os.makedirs('./results/{}'.format(modelname), exist_ok=True)
-        path_saver = os.path.join(dir_saver, modelname)
+        prediction_root = Path(dir_saver) / 'predictions'
         print('dir_saver: ', dir_saver)
         print('path_saver: ', path_saver)
 
@@ -523,10 +539,12 @@ if __name__ == '__main__':
                                                            device, args.threshold, val_el_data, criterion=criterion)
             ys_ba_val, loss_ba_val_list, metrics_ba_val = ba_eval_step(model, val_ba_loader, exp, epoch, args.epochs,
                                                            device, val_el_data, criterion=criterion)
-            ys_res_ba2el_neo, loss_res_ba2el_neo_list, metrics_res_ba2el_neo = ba2el_eval_step(model, neo_loader, exp, epoch, args.epochs,
-                                                                          device, neo_data, criterion=criterion)
-            ys_res_ba2el_neot, loss_res_ba2el_neot_list, metrics_res_ba2el_neot = ba2el_eval_step(model, neot_loader, exp, epoch, args.epochs,
-                                                                          device, neot_data, criterion=criterion)
+            if neo_loader is not None:
+                ys_res_ba2el_neo, loss_res_ba2el_neo_list, metrics_res_ba2el_neo = ba2el_eval_step(model, neo_loader, exp, epoch, args.epochs,
+                                                                              device, neo_data, criterion=criterion)
+            if neot_loader is not None:
+                ys_res_ba2el_neot, loss_res_ba2el_neot_list, metrics_res_ba2el_neot = ba2el_eval_step(model, neot_loader, exp, epoch, args.epochs,
+                                                                              device, neot_data, criterion=criterion)
             
             metrics_ep_avg_ba = (-metrics_ba_val[0] + metrics_ba_val[1])
             metrics_ep_avg_el = (0.5*metrics_el_val[0] + metrics_el_val[2] + 0.5*metrics_el_val[-2]) / 2
@@ -545,7 +563,7 @@ if __name__ == '__main__':
 
         if ep_best >= 0:
             print('*****Path saver: ', path_saver)
-            model.load_state_dict(torch.load(path_saver))
+            model.load_state_dict(torch.load(path_saver, map_location=device, weights_only=True))
             model_eval = model.eval()
 
             ys_res_el_train, loss_res_el_train_list, metrics_res_el_train = el_eval_step(model_eval, train_el_loader, exp, ep_best, args.epochs,
@@ -554,46 +572,50 @@ if __name__ == '__main__':
                                                            device, val_el_data, criterion=criterion)
             ys_res_el_val, loss_res_el_val_list, metrics_res_el_val = el_eval_step(model_eval, val_el_loader, exp, ep_best, args.epochs,
                                                            device, args.threshold, val_el_data, criterion=criterion, test=True)
-            save_predictions('independent', modelname, val_el_data, ys_res_el_val)
+            save_predictions('independent', modelname, val_el_data, ys_res_el_val, output_root=prediction_root)
             ys_res_ba_val, loss_res_ba_val_list, metrics_res_ba_val = ba_eval_step(model_eval, val_ba_loader, exp, ep_best, args.epochs,
                                                            device, val_el_data, criterion=criterion)
-            ys_res_ext, loss_res_ext_list, metrics_res_ext = el_eval_step(model_eval, ext_loader, exp, ep_best, args.epochs,
-                                                                          device, args.threshold, ext_data, criterion=criterion, test=True)
-            save_predictions('external', modelname, ext_data, ys_res_ext)
-            ys_res_neo, loss_res_neo_list, metrics_res_neo = el_eval_step(model_eval, neo_loader, exp, ep_best, args.epochs,
-                                                                          device, args.threshold, neo_data, criterion=criterion)
-            save_predictions('neoantigen_el', modelname, neo_data, ys_res_neo)
-            ys_res_ba2el_neo, loss_res_ba2el_neo_list, metrics_res_ba2el_neo = ba2el_eval_step(model_eval, neo_loader, exp, ep_best, args.epochs,
-                                                                          device, neo_data, criterion=criterion)
-            save_predictions('neoantigen', modelname, neo_data, ys_res_ba2el_neo)
-            ys_res_neot, loss_res_neot_list, metrics_res_neot = el_eval_step(model_eval, neot_loader, exp, ep_best, args.epochs,
-                                                                          device, args.threshold, neot_data, criterion=criterion)
-            save_predictions('neotransfer_el', modelname, neot_data, ys_res_neot)
-            ys_res_ba2el_neot, loss_res_ba2el_neot_list, metrics_res_ba2el_neot = ba2el_eval_step(model_eval, neot_loader, exp, ep_best, args.epochs,
-                                                                          device, neot_data, criterion=criterion)
-            save_predictions('neotransfer', modelname, neot_data, ys_res_ba2el_neot)
-            save_ba_predictions('ba',modelname, val_ba_data, ys_res_ba_val)
+            if ext_loader is not None:
+                ys_res_ext, loss_res_ext_list, metrics_res_ext = el_eval_step(model_eval, ext_loader, exp, ep_best, args.epochs,
+                                                                              device, args.threshold, ext_data, criterion=criterion, test=True)
+                save_predictions('external', modelname, ext_data, ys_res_ext, output_root=prediction_root)
+                ext_fold_metrics_list.append(metrics_res_ext)
+            if neo_loader is not None:
+                ys_res_neo, loss_res_neo_list, metrics_res_neo = el_eval_step(model_eval, neo_loader, exp, ep_best, args.epochs,
+                                                                              device, args.threshold, neo_data, criterion=criterion)
+                save_predictions('neoantigen_el', modelname, neo_data, ys_res_neo, output_root=prediction_root)
+                ys_res_ba2el_neo, loss_res_ba2el_neo_list, metrics_res_ba2el_neo = ba2el_eval_step(model_eval, neo_loader, exp, ep_best, args.epochs,
+                                                                              device, neo_data, criterion=criterion)
+                save_predictions('neoantigen', modelname, neo_data, ys_res_ba2el_neo, output_root=prediction_root)
+                neoantigen_list.append(metrics_res_neo)
+                ba2el_neoantigen_list.append(metrics_res_ba2el_neo)
+            if neot_loader is not None:
+                ys_res_neot, loss_res_neot_list, metrics_res_neot = el_eval_step(model_eval, neot_loader, exp, ep_best, args.epochs,
+                                                                              device, args.threshold, neot_data, criterion=criterion)
+                save_predictions('neotransfer_el', modelname, neot_data, ys_res_neot, output_root=prediction_root)
+                ys_res_ba2el_neot, loss_res_ba2el_neot_list, metrics_res_ba2el_neot = ba2el_eval_step(model_eval, neot_loader, exp, ep_best, args.epochs,
+                                                                              device, neot_data, criterion=criterion)
+                save_predictions('neotransfer', modelname, neot_data, ys_res_ba2el_neot, output_root=prediction_root)
+            save_ba_predictions('ba',modelname, val_ba_data, ys_res_ba_val, output_root=prediction_root)
 
             el_train_fold_metrics_list.append(metrics_res_el_train)
             el_val_fold_metrics_list.append(metrics_res_el_val)
             ba_train_fold_metrics_list.append(metrics_res_ba_train)
             ba_val_fold_metrics_list.append(metrics_res_ba_val)
             
-            ext_fold_metrics_list.append(metrics_res_ext)
-            neoantigen_list.append(metrics_res_neo)
-            ba2el_neoantigen_list.append(metrics_res_ba2el_neo)
 
             el_ys_train_fold_dict[exp], ba_ys_train_fold_dict[exp], el_ys_val_fold_dict[exp], ba_ys_val_fold_dict[exp] = ys_res_el_train, ys_res_ba_train, ys_res_el_val, ys_res_ba_val
             loss_train_fold_dict[exp], el_loss_val_fold_dict[exp], ba_loss_val_fold_dict[exp] = loss_train_list, loss_res_el_val_list, loss_res_ba_val_list
 
         print("Total training time: {:6.2f} sec".format(time_train))
         
-    with open('train_el.pkl', 'wb') as f:
+    Path(dir_saver).mkdir(parents=True, exist_ok=True)
+    with open(Path(dir_saver) / 'train_el.pkl', 'wb') as f:
         pickle.dump(el_ys_train_fold_dict, f)
-    with open('train_ba.pkl', 'wb') as f:
+    with open(Path(dir_saver) / 'train_ba.pkl', 'wb') as f:
         pickle.dump(ba_ys_train_fold_dict, f)
-    with open('val_el.pkl', 'wb') as f:
+    with open(Path(dir_saver) / 'val_el.pkl', 'wb') as f:
         pickle.dump(el_ys_val_fold_dict, f)
-    with open('val_ba.pkl', 'wb') as f:
+    with open(Path(dir_saver) / 'val_ba.pkl', 'wb') as f:
         pickle.dump(ba_ys_val_fold_dict, f)
     

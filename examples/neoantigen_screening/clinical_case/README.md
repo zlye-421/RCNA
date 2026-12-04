@@ -10,8 +10,9 @@ screening interface.
 | `hla_pseudosequences.csv` | Reference pseudosequences for the six HLA alleles in the candidate list |
 | `tcr_repertoire.csv` | 1,574 CDR3β input rows in their original order, including repeated input occurrences |
 
-Download the six screening checkpoints from the repository's Release and
-unzip them so that `model_weights/` is next to the cloned repository. From
+Extract the six checkpoints from `RCNA-weights.zip` so that `model_weights/`
+is next to the cloned repository. It should contain `pMHC_1.pt` and
+`TCR_1.pt` through `TCR_5.pt`. From
 the repository root, run:
 
 ```bash
@@ -29,3 +30,6 @@ For CPU execution, use `--device cpu --batch-size 64`.
 `presentation_scores.csv` lists all candidate rows with their BA and EL scores
 and gate status. `ranked_candidates.csv` contains the retained candidates
 ordered by the five-checkpoint mean of the cumulative TCR scores.
+
+The reference run retains 73 of the 2,052 candidate rows. All three input
+tables preserve the case's scoring inputs, including repeated TCR rows.

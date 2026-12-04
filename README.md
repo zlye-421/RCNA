@@ -1,18 +1,15 @@
 # RankCancerNeoAntigen (RCNA)
 
 RCNA learns a probabilistic antigen-presentation prior from peptide–HLA binding
-affinity and eluted-ligand data, with a ranking objective. During training, the
-learned distributions guide adaptation of the shared parameters for pMHC–TCR
-recognition. This repository provides training entry points and the original
-checkpoint-based workflow for ranking candidate cancer neoantigens.
+and eluted-ligand data, together with a ranking objective. The learned prior
+guides pMHC–TCR recognition learning. This repository provides model training
+and patient-matched neoantigen prioritization with pretrained checkpoints.
 
 ![RCNA architecture](RCNA.png)
 
-## Score candidate neoantigens with the existing weights
+## Installation
 
-### 1. Install the dependencies
-
-Use Python 3.9. Run the commands below from the repository root.
+Use Python 3.9. Run all commands below from the repository root.
 
 ```bash
 conda create -n rcna python=3.9 -y
@@ -20,31 +17,32 @@ conda activate rcna
 python -m pip install -r requirements.txt
 ```
 
-### 2. Place the six screening checkpoints next to the repository
+## Pretrained models
+
+Download `RCNA-weights.zip` accompanying this code release and extract it next
+to the repository:
 
 ```text
-release/
-├── RCNA-public/
-│   ├── code/screen_neoantigens.py
+working_directory/
+├── RCNA/
+│   ├── code/
 │   ├── config/models.json
-│   └── examples/neoantigen_screening/
+│   └── examples/
 └── model_weights/
-    ├── pMHC_exp.pt
-    └── screening/
-        ├── ptcr3mask5_random_0.75_2_0.001_0.pkl
-        ├── ptcr3mask5_random_0.75_2_0.001_42.pkl
-        ├── ptcr3mask5_random_0.75_2_0.001_517.pkl
-        ├── ptcr3mask5_random_0.75_2_0.001_31101.pkl
-        └── ptcr3mask5_random_0.75_2_0.001_20011226.pkl
+    ├── pMHC_1.pt
+    ├── TCR_1.pt
+    ├── TCR_2.pt
+    ├── TCR_3.pt
+    ├── TCR_4.pt
+    └── TCR_5.pt
 ```
 
-`pMHC_exp.pt` is a byte-for-byte copy of the original screening checkpoint
-`relu_bayes_bd_0.25_0.001_42.pkl`. The five TCR files are the same checkpoints
-used by the original screening script. The command verifies all six files
-against `config/models.json` before scoring. Pass `--weights-dir` to use a different
-location.
+The presentation checkpoint predicts BA and EL scores. The five TCR checkpoints
+are used together for repertoire-based prioritization. File identities are
+checked against `config/models.json` before screening.
+Use `--weights-dir` to select another location.
 
-### 3. Run the example
+## Quick prediction example
 
 ```bash
 python code/screen_neoantigens.py \
@@ -56,86 +54,170 @@ python code/screen_neoantigens.py \
   --outdir screening_output
 ```
 
-The example uses synthetic candidate peptides and CDR3β sequences, and
-reference pseudosequences for two HLA alleles. It ranks three of the five
-candidate rows. Compare the three output files with
-[`examples/neoantigen_screening/expected_output/`](examples/neoantigen_screening/expected_output/).
-Small numeric differences are possible across hardware. For GPU inference use
-`--device cuda:0`. Use `--batch-size` to adjust the parallel inference workload.
+This synthetic example retains three of five candidate rows. Reference outputs
+are in [expected_output/](examples/neoantigen_screening/expected_output/).
+For GPU execution, use `--device cuda:0`. Adjust `--batch-size` for available
+memory. CPU execution defaults to four threads and a batch size of 64.
 
-For a full patient-matched screening run, see the
-[clinical case example](examples/neoantigen_screening/clinical_case/README.md).
-It uses the same command and screening checkpoints as the synthetic example.
+## Patient-matched screening example
 
-### 4. Prepare your inputs
+The supplied NSCLC case includes 2,052 candidate peptide–HLA rows, six HLA
+pseudosequences and 1,574 CDR3β input rows.
 
-Run the command separately for each patient, using a matched candidate list and
-repertoire. Start from annotated mutant peptides, HLA types and processed
-CDR3β calls.
+```bash
+python code/screen_neoantigens.py \
+  --candidates examples/neoantigen_screening/clinical_case/candidates.csv \
+  --hla-table examples/neoantigen_screening/clinical_case/hla_pseudosequences.csv \
+  --tcrs examples/neoantigen_screening/clinical_case/tcr_repertoire.csv \
+  --weights-dir ../model_weights \
+  --device cuda:0 \
+  --batch-size 256 \
+  --outdir screening_output_clinical
+```
 
-| CSV | Required columns and units |
+For CPU execution, use `--device cpu --batch-size 64`. The reference run retains
+73 candidate rows after presentation filtering. See the
+[case README](examples/neoantigen_screening/clinical_case/README.md) for details.
+
+### Screening inputs
+
+Run separately for each patient with matched inputs. Use the included CSVs as templates.
+
+| CSV | Required columns |
 | --- | --- |
-| Candidate peptides | `MT Epitope Seq` (8–11 amino acids), `HLA Allele` (for example, `HLA-A*02:01`). One row per candidate peptide–HLA pair. Optional `mutation_id` groups candidate windows by mutation. |
-| HLA pseudosequences | `HLA_type` and `HLA_sequence` (34 amino acids). Supply one reference pseudosequence per allele and use labels that exactly match the candidate table. The example table covers two alleles. |
-| TCR repertoire | `CDR3b` (one amino acid sequence per row, up to 25 residues). Supply the rows to be scored after applying your repertoire-selection criteria. Counts in optional columns are metadata. |
+| Candidates | `MT Epitope Seq`: 8–11 amino acids; `HLA Allele`: allele label, such as `HLA-A*02:01`. Optional `candidate_id` identifies rows; optional `mutation_id` groups windows from the same mutation. |
+| HLA references | `HLA_type`, `HLA_sequence`: one 34-residue pseudosequence per allele. Labels must match the candidate table. |
+| TCR repertoire | `CDR3b`: CDR3β amino acid sequence, at most 25 residues. |
 
-Use one row per intended peptide–HLA combination and one row per intended
-clonotype. The legacy aggregation counts each input occurrence, including
-repeated rows. Any counts or variant-level filters should be applied before
-running this command.
+Optional columns are retained as metadata. The score counts each supplied
+occurrence; select the intended clonotype rows before running.
+A `read_count` column does not multiply scores.
 
-### 5. Read the output
+### Screening outputs
 
-- `presentation_scores.csv` lists all candidate rows, their normalized BA
-  scores, EL probabilities and presentation gate status. The original
-  screening gate uses **BA > 0.29 and EL > 0.40**.
-- `ranked_candidates.csv` lists the retained candidates. For each of the five
-  TCR checkpoints independently, RCNA sums the binding probabilities strictly
-  above **0.30** across the supplied repertoire, grouped by peptide and HLA
-  pseudosequence. The ranking score is the mean of those five sums. It is a
-  repertoire-dependent ranking score, so its scale depends on the input
-  repertoire size.
-- `ranked_mutations.csv` is written when `mutation_id` is supplied. It gives
-  each mutation the score of its highest-ranking retained candidate.
+- `presentation_scores.csv`: all candidates, BA/EL scores and filter status.
+  Candidates are retained at **BA > 0.29 and EL > 0.40**.
+- `ranked_candidates.csv`: retained candidates sorted by repertoire score.
+  For each TCR checkpoint, binding probabilities **> 0.30** are summed across
+  the supplied TCR rows, grouped by peptide and HLA pseudosequence. The final
+  score is the mean of five checkpoint sums. Its scale depends on repertoire size.
+- `ranked_mutations.csv`: generated when `mutation_id` is supplied.
+  Each mutation receives its highest-scoring retained candidate's score.
 
-## Train RCNA
+## Train with your own data
 
-### TCR fine-tuning from the supplied presentation checkpoint
+The [training CSV templates](examples/training/) illustrate the input formats.
+Replace their synthetic rows with your own separate training and validation sets.
+The program reads prepared labels; it does not generate negative examples.
 
-Provide a pTCR data directory with a subdirectory named `unipMHC` or `unimix`.
-Each strategy uses `train_data.csv`, `val_data.csv`, `neo_test_data.csv`, and
-`independent_test_data.csv` with columns `Peptide`, `MHC`,
-`HLA_sequence`, `CDR3b`, and binary `Label`.
+### Presentation model
 
-```bash
-python code/Bayes_pTCR_train.py --data_dir /path/to/pTCR \
-  --data_name unipMHC --pretrained-model ../model_weights/pMHC_exp.pt \
-  --seed 42 --device cuda:0
+Prepare four tables:
 
-python code/Bayes_pTCR_train.py --data_dir /path/to/pTCR \
-  --data_name unimix --pretrained-model ../model_weights/pMHC_exp.pt \
-  --seed 42 --device cuda:0
+```text
+<data_dir>/
+├── ba/ba_train_data.csv
+├── ba/ba_val_data.csv
+├── el/el_train_data.csv
+└── el/el_val_data.csv
 ```
 
-The defaults multiply the scheduled KL term by **0.10 for UnipMHC** and
-**0.15 for UniMix**. An explicit `--kl-multiplier` overrides the default.
-The shared presentation layers use the transferred posterior as a frozen
-prior. Newly initialized TCR layers use the standard normal prior. Checkpoints
-are written to `checkpoints/pTCR/` by default. These configurations are for
-training. The screening command is fixed to the original five TCR checkpoints.
+BA tables contain `Peptide`, `MHC`, `HLA_sequence`, `BA`; EL tables contain
+`Peptide`, `MHC`, `HLA_sequence`, `Label`. Peptides have 8–11 residues,
+HLA pseudosequences have 34 residues and `MHC` is the HLA allele label.
+`BA` is normalized affinity: `1 - log(IC50 in nM) / log(50000)`.
+`Label` is 0 or 1. Classification training and validation sets should each
+contain both classes for the reported metrics.
 
-### Train the presentation model
-
-Provide BA tables at `ba/ba_train_data.csv` and `ba/ba_val_data.csv` with
-`Peptide`, `HLA_sequence` and normalized `BA`. Provide EL tables under
-`el/` with `Peptide`, `MHC`, `HLA_sequence` and binary `Label`:
-`el_train_data.csv`, `el_val_data.csv`, `external_data.csv`,
-`neoantigen_data.csv` and `neotransfer_data.csv`.
+Command format:
 
 ```bash
-python code/Bayes_pMHC_train.py --data_dir /path/to/pMHC \
-  --alpha 0.25 --seed 42 --device cuda:0
+python code/Bayes_pMHC_train.py --data_dir <data_dir> --output_dir <output_dir> [options]
 ```
 
-The training data need to be supplied separately. The included small screening
-example demonstrates the input and output format.
+Default-use command:
+
+```bash
+python code/Bayes_pMHC_train.py \
+  --data_dir data/pMHC \
+  --output_dir checkpoints/pMHC \
+  --alpha 0.25 \
+  --batch_size 1024 \
+  --epochs 20 \
+  --lr 0.001 \
+  --device cuda:0
+```
+
+Additional labeled evaluation tables may be supplied as
+`el/external_data.csv`, `el/neoantigen_data.csv` and
+`el/neotransfer_data.csv`, using the EL format. Missing additional test tables
+are skipped; they are not needed to train.
+
+### TCR model
+
+Prepare `<data_dir>/<data_name>/train_data.csv` and `val_data.csv`, with columns
+`Peptide`, `MHC`, `HLA_sequence`, `CDR3b`, `Label`. Both sets should contain
+positive and negative pairs. CDR3β sequences have at most 25 residues; other
+sequence columns follow the BA/EL format.
+
+Command format:
+
+```bash
+python code/Bayes_pTCR_train.py --data_dir <data_dir> --data_name <data_name> \
+  --pretrained-model <presentation_checkpoint> --output_dir <output_dir> [options]
+```
+
+Default-use command:
+
+```bash
+python code/Bayes_pTCR_train.py \
+  --data_dir data/pTCR \
+  --data_name unimix \
+  --pretrained-model ../model_weights/pMHC_1.pt \
+  --output_dir checkpoints/pTCR \
+  --batch_size 1024 \
+  --epochs 20 \
+  --lr 0.001 \
+  --device cuda:0
+```
+
+The `--data_name` option selects the input subdirectory and default KL
+multiplier: **0.10 for `unipMHC` and 0.15 for `unimix`**.
+An explicit `--kl-multiplier` overrides it. The presentation distributions
+initialize shared parameters and act as their priors during TCR training;
+new Bayesian TCR layers use standard-normal priors.
+
+Optional `neo_test_data.csv` and `independent_test_data.csv` tables in the same
+subdirectory are evaluated when present. Model selection uses the validation set.
+
+### Useful training options
+
+| Option | Meaning | Parser default |
+| --- | --- | --- |
+| `--batch_size` | Training/evaluation batch size | `1024` |
+| `--epochs` | Training epochs | `20` |
+| `--lr` | AdamW learning rate | `0.001` |
+| `--weight_decay` | AdamW weight decay | `0.01` |
+| `--alpha` | Focal-loss weighting: class 0 weight is α; class 1 weight is 1−α | `0.75`; the presentation command above explicitly uses `0.25` |
+| `--gamma` | Focal-loss focusing parameter | `2` |
+| `--loss_alpha` | Presentation EL-task weight; BA-task weight is 1−this value | `0.5` (presentation only) |
+| `--kl-multiplier` | Multiplier of the scheduled TCR KL term | Determined by `--data_name` |
+| `--seed` | Random seed for new training | `0` |
+| `--device` | Compute device | `cuda`, with CPU fallback if CUDA is unavailable |
+
+The checkpoint architecture is specified in `config/models.json`.
+Use that architecture when loading the supplied presentation checkpoint.
+Run either training entry point with `--help` for remaining options.
+
+### Training outputs
+
+Presentation checkpoints are named `pMHC_1.pt`; TCR checkpoints are named
+`TCR_1.pt`. Additional experiments use consecutive file numbers.
+Checkpoints and prediction tables are saved under `--output_dir`.
+Use a new output directory for another run; existing checkpoints are not overwritten.
+
+## Data and citation
+
+The repository includes synthetic format examples and one processed patient
+screening example. Full research datasets and figure source data are distributed
+separately with the manuscript. Code: https://github.com/zlye-421/RCNA.

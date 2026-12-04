@@ -1,4 +1,4 @@
-"""Rank candidate peptide–HLA pairs with the original RCNA screening weights."""
+"""Rank candidate peptide–HLA pairs with the supplied RCNA checkpoints."""
 
 import argparse
 from hashlib import sha256
@@ -82,7 +82,7 @@ def presentation_scores(model, candidates, batch_size, device):
 
 
 def repertoire_scores(model, eligible, clonotypes, weights, threshold, batch_size, device):
-    # Preserve the legacy grouping by peptide and HLA pseudosequence.
+    # Group repertoire scores by peptide and HLA pseudosequence.
     keys = list(dict.fromkeys(eligible[KEY].itertuples(index=False, name=None)))
     key_index = {key: idx for idx, key in enumerate(keys)}
     candidate_rows = [
