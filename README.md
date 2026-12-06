@@ -221,3 +221,9 @@ Use a new output directory for another run; existing checkpoints are not overwri
 The repository includes synthetic format examples and one processed patient
 screening example. Full research datasets and figure source data are distributed
 separately with the manuscript. Code: https://github.com/zlye-421/RCNA.
+
+## License
+
+RCNA source code and its documentation are released under the
+[MIT License](LICENSE). Licensing of pretrained model weights and research
+data, including the supplied clinical example, is handled separately.
